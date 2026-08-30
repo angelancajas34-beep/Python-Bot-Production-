@@ -1,0 +1,142 @@
+name: Python Package using Conda
+
+on: [push]
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-latest
+    strategy:
+      max-parallel: 5
+
+    steps:
+    - uses: actions/checkout@v4
+    - name: Set up Python 3.10
+      uses: actions/setup-python@v3
+      with:
+        python-version: '3.10'
+    - name: Add conda to system path
+      run: |
+        # $CONDA is an environment variable pointing to the root of the miniconda directory
+        echo $CONDA/bin >> $GITHUB_PATH
+    - name: Install dependencies
+      run: |
+        conda env update --file environment.yml --name base
+    - name: Lint with flake8
+      run: |
+        conda install flake8
+        # stop the build if there are Python syntax errors or undefined names
+        flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics
+        # exit-zero treats all errors as warnings. The GitHub editor is 127 chars wide
+        flake8 . --count --exit-zero --max-complexity=10 --max-line-length=127 --statistics
+    - name: Test with pytest
+      run: |
+        conda install pytest
+        pytest
+The bot has one administrator, identified by Telegram numeric OWNER_ID. Regular users can message it, but their messages are not stored. The owner gets a small command-driven admin interface for creating and publishing content.
+
+The main capabilities are:
+
+Create content with /content <title> | <body>
+
+Publish content to a Telegram chat with /publish <content_id> <chat_id>
+
+Add URL buttons with /button <content_id> <text> | <url>
+
+Change a button URL with /setbuttonurl <button_id> and automatically propagate the new URL to previously published messages
+
+Automatically approve Telegram chat join requests
+
+Schedule publish/edit/delete operations through Cloudflare Cron
+
+Update already-published content across all recorded Telegram messages
+
+
+Architecture
+
+It uses:
+
+Cloudflare Workers — application runtime and Telegram webhook endpoint
+
+Cloudflare D1 — persistent SQL storage
+
+Cloudflare KV — short-lived conversation state and locks
+
+Cloudflare Cron Triggers — scheduled tasks, running every 5 minutes
+
+Telegram Bot API — messaging, editing, deletion, webhook registration, and join-request approval
+
+
+The code is organized cleanly into handlers, admin functions, storage functions, Telegram API wrapper, authentication, routing, and tests.
+
+Data model
+
+D1 contains five tables:
+
+bot_config — singleton configuration record
+content — titles/bodies for published material
+buttons — inline URL buttons attached to content
+published_messages — maps content to Telegram chat_id/message_id so existing posts can be updated
+scheduled_tasks — queued publish/edit/delete jobs
+
+Notably, there are deliberately no user, message-history, analytics, or tracking tables.
+
+KV is used only for temporary state. The owner’s multi-step /setbuttonurl flow expires after 15 minutes.
+
+Security/privacy
+
+The implementation takes several deliberate security measures:
+
+Telegram webhooks require the configured x-telegram-bot-api-secret-token
+
+Admin access is based on numeric Telegram ID, not username
+
+Admin callbacks re-check ownership independently
+
+The bot token is kept in Cloudflare Secrets
+
+Registration can be protected with a separate REGISTRATION_SECRET
+
+Logs avoid storing full Telegram updates, message text, or the bot token
+
+Normal users are not persisted
+
+
+Deployment
+
+The README describes a straightforward deployment:
+
+1. npm install
+
+
+2. Create a Cloudflare D1 database and KV namespace
+
+
+3. Put their IDs into wrangler.jsonc
+
+
+4. Configure secrets such as TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET, and OWNER_ID
+
+
+5. Apply the D1 migration
+
+
+6. Deploy with npm run deploy
+
+
+7. Call /register to set the Telegram webhook
+
+
+
+Important limitation
+
+The project is fairly minimal rather than a full-featured Telegram administration system. For example, the callback handler currently only acknowledges admin: callbacks; there is no substantial interactive admin UI yet. Content updating is implemented at the storage/admin layer, but there is no owner command shown for directly editing content.
+
+There is also only one automated test file, covering owner authentication and webhook-secret validation.
+
+Overall
+
+This is essentially a serverless personal Telegram publishing bot with a strong privacy/minimal-storage design. Its core workflow is:
+
+Owner creates content → optionally adds buttons → publishes to Telegram → published message IDs are recorded → later edits/button changes can propagate to all published copies.
+
+The project is small enough to understand and deploy without a traditional server stack, which is one of its main design goals.
